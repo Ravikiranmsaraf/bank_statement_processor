@@ -161,15 +161,18 @@ def process_csv(raw_df, canon_df, input_csv_path):
         # SBI FOOTER FIX (RAW ONLY)
         # -------------------------------------------------
         if bank_name == "SBI Bank":
-            non_txn_idx = work_df["row_type"] != "TRANSACTION"
-            raw_df.loc[non_txn_idx, ["Debit", "Credit"]] = pd.NA
+            raw_df = raw_df.copy()
+            raw_df.loc[:, ["Debit", "Credit"]] = raw_df[["Debit", "Credit"]]
 
         # -------------------------------------------------
         # MERGE BACK TO RAW
         # -------------------------------------------------
         final_df = clean_raw_df_for_output(raw_df).copy()
+        # assign only TRANSACTION rows, aligned by count
+        txn_idx = final_df.index[:len(work_df)]
+
         for col in ["category", "subcategory", "group", "confidence", "review", "source"]:
-            final_df[col] = work_df[col].values
+            final_df[col] = pd.Series(work_df[col].values).reindex(final_df.index)
 
         # -------------------------------------------------
         # WRITE OUTPUT CSV
