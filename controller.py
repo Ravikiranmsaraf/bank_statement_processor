@@ -1,3 +1,4 @@
+from os import path
 from statement_ingestion_core.ingest import parse_to_canonical
 from bank_statement_processor.processor import process_csv
 from statement_ingestion_core.bank_parser import parse_bank_csv
@@ -16,12 +17,12 @@ def run(file_path, bank_name):
     df = parse_bank_csv(file_path, bank_name)
     print("✔ Bank parser completed")
     
-    result = ingest_statement(path, bank_name)
+    result = ingest_statement(file_path, bank_name)
 
     output_path = process_csv(
         raw_df=result.raw_df,
         canon_df=result.canonical_df,
-        input_csv_path=path
+        input_csv_path=file_path
     )
     print("✔ Processing completed")
     return output_path
