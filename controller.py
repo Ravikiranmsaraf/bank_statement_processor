@@ -16,6 +16,12 @@ def run(file_path, bank_name):
     df = parse_bank_csv(file_path, bank_name)
     print("✔ Bank parser completed")
     
-    output_path = process_csv(df, file_path)
+    result = ingest_statement(path, bank_name)
+
+    output_path = process_csv(
+        raw_df=result.raw_df,
+        canon_df=result.canonical_df,
+        input_csv_path=path
+    )
     print("✔ Processing completed")
     return output_path
