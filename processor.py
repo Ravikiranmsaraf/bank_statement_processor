@@ -7,7 +7,7 @@ from bank_statement_processor.logger_utils import log_exception
 from txn_categorizer_core.categorizer import categorize_transactions
 from statement_ingestion_core.bank_column_map import (
     BANK_COLUMN_MAP,
-    CANONICAL_COLS
+    CANONICAL_COLUMNS,
 )
 
 # -------------------------------------------------
@@ -87,7 +87,7 @@ def build_canonical_df(raw_df):
         .str.strip()
     )
 
-    missing_canonical = set(CANONICAL_COLS) - set(work_df.columns)
+    missing_canonical = set(CANONICAL_COLUMNS) - set(work_df.columns)
     if missing_canonical:
         raise RuntimeError(f"Canonical build failed: {missing_canonical}")
 
@@ -106,7 +106,12 @@ def write_with_statement_meta(meta_df, final_df, output_path):
 # -------------------------------------------------
 # Main processor
 # -------------------------------------------------
-def process_csv(raw_df, input_csv_path):
+def process_csv(raw_df, canon_df, input_csv_path):
+    """
+    Statement Manager processor.
+    - raw_df      : RAW dataframe (for stitch-back)
+    - canon_df    : canonical dataframe from ingestion_core
+    """
     try:
         print("▶ Processor started")
 
@@ -114,67 +119,37 @@ def process_csv(raw_df, input_csv_path):
         print(f"▶ Bank: {bank_name}")
         print(f"▶ RAW columns: {raw_df.attrs.get('raw_columns')}")
 
-        # ---- canonical ----
-        work_df = build_canonical_df(raw_df)
+        # -------------------------------------------------
+        # SAFETY GUARDS (PREVENT FUTURE REGRESSIONS)
+        # -------------------------------------------------
+        required = {"date", "particulars", "dr", "cr"}
+        assert required.issubset(canon_df.columns), \
+            f"Canonical DF missing columns: {required - set(canon_df.columns)}"
+
+        # -------------------------------------------------
+        # WORKING DF (CANONICAL ONLY)
+        # -------------------------------------------------
+        work_df = canon_df.copy()
         work_df = init_enrichment_columns(work_df)
-        # assert work_df["particulars"].notna().all(), "Canonical: NULL particulars detected"
-        # assert ((work_df["dr"] >= 0) & (work_df["cr"] >= 0)).all(), "Canonical: Negative amounts detected"
-
-
-        # ---- numeric cleanup ----
-        for col in ["dr", "cr", "balance"]:
-            work_df[col] = (
-                work_df[col]
-                .astype(str)
-                .str.replace(",", "", regex=False)
-                .str.strip()
-                .replace({"": "0", " ": "0", "nan": "0", "None": "0"})
-            )
-            work_df[col] = pd.to_numeric(work_df[col], errors="coerce").fillna(0.0)
-
-        # ---- date parsing for ML ----
-        work_df["txn_date"] = parse_transaction_date(work_df["date"])
 
         # -------------------------------------------------
-        # ROW SEGMENTATION (CANONICAL, CORRECT)
+        # TRANSACTION MASK
+        # (sanitize_canonical already ensured correctness)
         # -------------------------------------------------
+        txn_mask = (work_df["dr"] != 0) | (work_df["cr"] != 0)
+
         work_df["row_type"] = "FOOTER"
-
-        txn_mask = (
-            work_df["txn_date"].notna() &
-            ((work_df["dr"] != 0) | (work_df["cr"] != 0))
-        )
-        
-        # assert work_df.loc[work_df["row_type"] == "TRANSACTION", "particulars"].notna().all()
-        
         work_df.loc[txn_mask, "row_type"] = "TRANSACTION"
 
-        # # -------------------------------------------------
-        # # RULES
-        # # -------------------------------------------------
-        # print("▶ STAGE 1: Applying rules")
-        # work_df.loc[txn_mask] = apply_rules(work_df.loc[txn_mask])
-        # work_df.loc[txn_mask, "source"] = "STAGE 1"
-        # print("✔ STAGE 1 complete")
-
-        # # -------------------------------------------------
-        # # ML
-        # # -------------------------------------------------
-        # print("▶ STAGE 2: Applying ML (if required)")
-        # try:
-        #     work_df.loc[txn_mask] = apply_ml(work_df.loc[txn_mask])
-        #     print("✔ STAGE 2 complete")
-        # except Exception as e:
-        #     print("❌ ML failed:", repr(e))
-        # work_df.loc[txn_mask & work_df["subcategory"].isin(["Groceries","Snacks"]),
-        #         "source"] = "STAGE 2"
+        # -------------------------------------------------
+        # CATEGORIZATION (RULES + ML)
+        # -------------------------------------------------
         print("▶ Applying transaction categorization")
         work_df = categorize_transactions(work_df, txn_mask)
         print("✔ Categorization complete")
 
-
         # -------------------------------------------------
-        # Clear enrichment for non-transactions
+        # CLEAR ENRICHMENT FOR NON-TRANSACTIONS
         # -------------------------------------------------
         non_txn = work_df["row_type"] != "TRANSACTION"
         work_df.loc[non_txn, [
@@ -182,20 +157,22 @@ def process_csv(raw_df, input_csv_path):
             "confidence", "review", "source"
         ]] = ["", "", "", "", "", ""]
 
-        # ---- clear Debit / Credit for non-transaction rows (SBI footer fix) ----
+        # -------------------------------------------------
+        # SBI FOOTER FIX (RAW ONLY)
+        # -------------------------------------------------
         if bank_name == "SBI Bank":
             non_txn_idx = work_df["row_type"] != "TRANSACTION"
             raw_df.loc[non_txn_idx, ["Debit", "Credit"]] = pd.NA
 
         # -------------------------------------------------
-        # Merge back to RAW
+        # MERGE BACK TO RAW
         # -------------------------------------------------
         final_df = clean_raw_df_for_output(raw_df).copy()
         for col in ["category", "subcategory", "group", "confidence", "review", "source"]:
             final_df[col] = work_df[col].values
 
         # -------------------------------------------------
-        # Write output
+        # WRITE OUTPUT CSV
         # -------------------------------------------------
         base, ext = os.path.splitext(input_csv_path)
         output_path = f"{base}_updated{ext}"
@@ -205,6 +182,7 @@ def process_csv(raw_df, input_csv_path):
 
         print("✔ Output CSV written")
         return output_path
+
     except Exception as e:
         log_exception("PROCESS_CSV", e)
         raise

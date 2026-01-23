@@ -1,6 +1,7 @@
-
 from statement_ingestion_core.ingest import parse_to_canonical
 from bank_statement_processor.processor import process_csv
+from statement_ingestion_core.bank_parser import parse_bank_csv
+from statement_ingestion_core.ingest import ingest_statement
 
 def run(file_path, bank_name):
     """
@@ -12,11 +13,9 @@ def run(file_path, bank_name):
     # Step 1: Validate & parse bank statement
     # If wrong bank / format → ValueError raised here
     print("▶ Starting processing")
-    # df = parse_bank_csv(file_path, bank_name)
-    df = parse_to_canonical(file_path, bank_name)
+    df = parse_bank_csv(file_path, bank_name)
     print("✔ Bank parser completed")
     
-    # Step 2: Apply rules + ML placeholder, append columns & save
     output_path = process_csv(df, file_path)
     print("✔ Processing completed")
     return output_path
