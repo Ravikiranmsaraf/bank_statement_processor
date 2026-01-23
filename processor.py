@@ -161,9 +161,12 @@ def process_csv(raw_df, canon_df, input_csv_path):
         # SBI FOOTER FIX (RAW ONLY)
         # -------------------------------------------------
         if bank_name == "SBI Bank":
-            raw_df = raw_df.copy()
-            raw_df.loc[:, ["Debit", "Credit"]] = raw_df[["Debit", "Credit"]]
+            # work_df is canonical + filtered
+            txn_count = len(work_df)
 
+            # raw_df still has all rows; transactions are always at the top
+            raw_df = raw_df.copy()
+            raw_df.loc[raw_df.index[txn_count:], ["Debit", "Credit"]] = pd.NA
         # -------------------------------------------------
         # MERGE BACK TO RAW
         # -------------------------------------------------
